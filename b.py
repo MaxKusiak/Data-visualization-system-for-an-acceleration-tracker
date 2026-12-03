@@ -19,13 +19,14 @@ import serial
 import struct
 import time
 import math
+from random import randint
 
 # Налаштування симулятора
 PORT = "COM3"
 BAUDRATE = 115200
 
 FREQUENCY = 100  # Гц
-DURATION = 1     # секунд
+DURATION = 4     # секунд
 
 # Підключення
 ser = serial.Serial(PORT, BAUDRATE, timeout=1)
@@ -41,9 +42,13 @@ for i in range(N):
     t = i / FREQUENCY
 
     # Імітація показників акселерометра
-    x = math.sin(2 * math.pi * 1 * t)
-    y = math.cos(2 * math.pi * 0.5 * t)
-    z = 9.81 + 0.2 * math.sin(2 * math.pi * 2 * t)
+    # x = math.sin(2 * math.pi * 1 * t)
+    # y = math.cos(2 * math.pi * 0.5 * t)
+    # z = 9.81 + 0.2 * math.sin(2 * math.pi * 2 * t)
+
+    x = randint(-100, 100)
+    y = randint(-100, 100)
+    z = randint(-100, 100)
 
     measurements.append((x, y, z))
 

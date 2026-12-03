@@ -1,5 +1,3 @@
 {
-    "width": 1600,
-    "height": 600,
-    "title": "Data visualization system for an acceleration tracker"
+    "frequency": 100
 }

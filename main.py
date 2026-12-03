@@ -6,8 +6,10 @@ import pyqtgraph as pg
 import serial
 from serial.tools import list_ports
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import QFileDialog, QMainWindow, QApplication, QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QGridLayout, QLineEdit, QSlider, QCheckBox, QComboBox, QMessageBox, QScrollArea, QDoubleSpinBox, QRadioButton
+from PySide6.QtWidgets import QFileDialog, QMainWindow, QApplication, QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QLineEdit, QCheckBox, QComboBox, QMessageBox, QScrollArea, QRadioButton, QTableWidget, QTableWidgetItem, QDoubleSpinBox
 from PySide6.QtCore import Qt, QThread, Signal
+from signal_processing import filter_axes, apply_filter
+from event_detection import detect_threshold_events, detect_peaks
 
 def is_float(s):
     try:
@@ -23,9 +25,18 @@ class MainWindow(QMainWindow):
         self.acceleretion_data = [np.array([]), 
                                   np.array([]), 
                                   np.array([])]
+        self.module = np.array([])
         self.data_file_path = "data.bin"
         with open(self.data_file_path, "wb") as file:
             pass
+        self.frequency = self.get_frequency()
+        self.filtered_data = [
+            None,
+            None,
+            None
+        ]
+        self.filtered_module = None
+        self.events = []
 
         self.setWindowTitle("Data visualization system for an acceleration tracker")
         self.resize(970, 770)
@@ -40,6 +51,9 @@ class MainWindow(QMainWindow):
         self.layout.addLayout(self.body_layout)
 
         # Settings layout
+        settings_scroll_area = QScrollArea()
+        settings_scroll_area.setWidgetResizable(True)
+        
         self.settings = QWidget()
         self.settings.setMinimumWidth(300)
         self.settings.setObjectName("settings")
@@ -48,6 +62,7 @@ class MainWindow(QMainWindow):
         self.settings_label = QLabel("Port settings")
         self.settings_label.setFont(QFont("Arial", 16, QFont.Bold))
         self.settings_layout.addWidget(self.settings_label)
+        settings_scroll_area.setWidget(self.settings)
         
         self.is_recording = False
         
@@ -94,12 +109,65 @@ class MainWindow(QMainWindow):
         self.connection_status.setContentsMargins(0, 0, 0, 0)
         self.connection_status.setFont(QFont("Arial", 12))
         self.settings_layout.addWidget(self.connection_status)
+        
+        self.filter = QWidget()
+        self.filter_layout = QVBoxLayout(self.filter)
+        
+        self.events_table = QTableWidget(0, 5)
+        self.events_table.setHorizontalHeaderLabels([
+            "№",
+            "Start",
+            "End",
+            "Duration",
+            "Maximum"
+        ])
+        self.filter_layout.addWidget(self.events_table)
+        
+        # Тип фільтра
+        self.filter_type = QComboBox()
+        self.filter_type.addItem("Low-pass", "lowpass")
+        self.filter_type.addItem("High-pass", "highpass")
+        self.filter_layout.addWidget(self.filter_type)
 
+        # Частота зрізу
+        self.cutoff_frequency = QDoubleSpinBox()
+        self.cutoff_frequency.setRange(0.1, self.frequency / 2 - 0.1)
+        self.cutoff_frequency.setValue(self.frequency / 2 - 0.1)
+        self.cutoff_frequency.setSuffix(" Hz")
+        self.filter_layout.addWidget(self.cutoff_frequency)
+        # Вибір осей
+        self.filtered_axis_layout = QHBoxLayout()
+        self.filter_x = QCheckBox("X-axis")
+        self.filter_y = QCheckBox("Y-axis")
+        self.filter_z = QCheckBox("Z-axis")
+        self.filter_module = QCheckBox("Module")
+        self.filtered_axis_layout.addWidget(self.filter_x)
+        self.filtered_axis_layout.addWidget(self.filter_y)
+        self.filtered_axis_layout.addWidget(self.filter_z)
+        self.filtered_axis_layout.addWidget(self.filter_module)
+        self.filter_layout.addLayout(self.filtered_axis_layout)
+
+        self.filter_x.setChecked(False)
+        self.filter_y.setChecked(False)
+        self.filter_z.setChecked(False)
+        self.filter_module.setChecked(False)
+
+        # Кнопка застосування
+        self.apply_filter_button = QPushButton("Apply filter")
+        self.apply_filter_button.clicked.connect(
+            self.apply_filter
+        )
+        self.filter_layout.addWidget(self.apply_filter_button)
+
+        self.filter_layout.addStretch()
+        self.settings_layout.addWidget(self.filter)
+        self.filter.hide()
+        
         self.settings_layout.addStretch()
-        self.body_layout.addWidget(self.settings)
+        self.body_layout.addWidget(settings_scroll_area)
 
-        scroll_area = QScrollArea()
-        scroll_area.setWidgetResizable(True)
+        graph_scroll_area = QScrollArea()
+        graph_scroll_area.setWidgetResizable(True)
         
         self.graph_widget = QWidget()
         self.graph_widget.setObjectName("graph")
@@ -109,8 +177,8 @@ class MainWindow(QMainWindow):
         self.graph_label = QLabel("Graph")
         self.graph_label.setFont(QFont("Arial", 16, QFont.Bold))
         self.graph_layout.addWidget(self.graph_label)
-        scroll_area.setWidget(self.graph_widget)
-        self.body_layout.addWidget(scroll_area)
+        graph_scroll_area.setWidget(self.graph_widget)
+        self.body_layout.addWidget(graph_scroll_area)
         
         self.graph_container = QWidget()
         self.graph_container.setObjectName("graphContainer")
@@ -192,6 +260,11 @@ class MainWindow(QMainWindow):
         self.sync_cursors_checkbox.setChecked(False)
         self.sync_layout2.addWidget(self.sync_cursors_checkbox)
         
+        self.show_filtered_data_checkbox = QCheckBox("Show filtered data")
+        self.show_filtered_data_checkbox.setChecked(False)
+        self.show_filtered_data_checkbox.stateChanged.connect(self.show_filtered_data)
+        self.sync_layout2.addWidget(self.show_filtered_data_checkbox)
+
         self.sync_layout2.addStretch()
         self.graph_container_layout.addLayout(self.sync_layout2)
         
@@ -336,6 +409,7 @@ class MainWindow(QMainWindow):
             self.acceleretion_data = [np.array([]), 
                                       np.array([]), 
                                       np.array([])]
+            self.filtered_data = [None, None, None]
             
             with open(file_path, 'rb') as file:
                 data = file.read()
@@ -347,7 +421,8 @@ class MainWindow(QMainWindow):
             
             if len(measurements) > 0:
                 # self.x2_limit.setText(str(len(self.acceleretion_data[0]) - 1))
-                self.x = np.linspace(0, len(self.acceleretion_data[0]) - 1, len(self.acceleretion_data[0]))
+                # self.x = np.linspace(0, len(self.acceleretion_data[0]) - 1, len(self.acceleretion_data[0]))
+                self.x = (np.arange(len(self.acceleretion_data[0])) / self.frequency)
                 
             self.update_graph()
         
@@ -426,24 +501,65 @@ class MainWindow(QMainWindow):
             self.clear_graph(name)
         
         if len(self.acceleretion_data[0]) > 0 and len(self.acceleretion_data[1]) > 0 and len(self.acceleretion_data[2]) > 0:
-            self.graph.plot(self.x[:len(self.acceleretion_data[0])], self.acceleretion_data[0], pen=pg.mkPen(color="red", width=3), name="X-axis")
-            self.graph.plot(self.x[:len(self.acceleretion_data[1])], self.acceleretion_data[1], pen=pg.mkPen(color="green", width=3), name="Y-axis")
-            self.graph.plot(self.x[:len(self.acceleretion_data[2])], self.acceleretion_data[2], pen=pg.mkPen(color="blue", width=3), name="Z-axis")
+            # self.graph.plot(self.x[:len(self.acceleretion_data[0])], self.acceleretion_data[0], pen=pg.mkPen(color="red", width=3), name="X-axis")
+            # self.graph.plot(self.x[:len(self.acceleretion_data[1])], self.acceleretion_data[1], pen=pg.mkPen(color="green", width=3), name="Y-axis")
+            # self.graph.plot(self.x[:len(self.acceleretion_data[2])], self.acceleretion_data[2], pen=pg.mkPen(color="blue", width=3), name="Z-axis")
             
-            curve_x = self.x_graph.plot(self.x[:len(self.acceleretion_data[0])], self.acceleretion_data[0], pen=pg.mkPen(color="red", width=3), name="X-axis")
-            curve_y = self.y_graph.plot(self.x[:len(self.acceleretion_data[1])], self.acceleretion_data[1], pen=pg.mkPen(color="green", width=3), name="Y-axis")
-            curve_z = self.z_graph.plot(self.x[:len(self.acceleretion_data[2])], self.acceleretion_data[2], pen=pg.mkPen(color="blue", width=3), name="Z-axis")
+            curve_x = self.x_graph.plot(self.x[:len(self.acceleretion_data[0])], self.acceleretion_data[0], pen=pg.mkPen(color="red" if not self.show_filtered_data_checkbox.isChecked() else "red" if not self.filter_x.isChecked() else"gray", width=3 if not self.show_filtered_data_checkbox.isChecked() else 3 if not self.filter_x.isChecked() else 1), name="X-axis")
+            curve_y = self.y_graph.plot(self.x[:len(self.acceleretion_data[1])], self.acceleretion_data[1], pen=pg.mkPen(color="green" if not self.show_filtered_data_checkbox.isChecked() else "green" if not self.filter_y.isChecked() else"gray", width=3 if not self.show_filtered_data_checkbox.isChecked() else 3 if not self.filter_y.isChecked() else 1), name="Y-axis")
+            curve_z = self.z_graph.plot(self.x[:len(self.acceleretion_data[2])], self.acceleretion_data[2], pen=pg.mkPen(color="blue" if not self.show_filtered_data_checkbox.isChecked() else "blue" if not self.filter_z.isChecked() else"gray", width=3 if not self.show_filtered_data_checkbox.isChecked() else 3 if not self.filter_z.isChecked() else 1), name="Z-axis")
             
-            module = np.sqrt(self.acceleretion_data[0]**2 + self.acceleretion_data[1]**2 + self.acceleretion_data[2]**2)
-            curve_m = self.module_graph.plot(self.x[:len(module)], module, pen=pg.mkPen(color="#00a67a", width=3), name="Module")
-            # self.a1_limit.setText(str(min(module)))
-            # self.a2_limit.setText(str(max(module)))
+            self.graph.plot(curve_x.getData()[0], curve_x.getData()[1], pen=pg.mkPen(color="red", width=3 if not self.show_filtered_data_checkbox.isChecked() else 3 if not self.filter_x.isChecked() else 1), name="X-axis")
+            self.graph.plot(curve_y.getData()[0], curve_y.getData()[1], pen=pg.mkPen(color="green", width=3 if not self.show_filtered_data_checkbox.isChecked() else 3 if not self.filter_y.isChecked() else 1), name="Y-axis")
+            self.graph.plot(curve_z.getData()[0], curve_z.getData()[1], pen=pg.mkPen(color="blue", width=3 if not self.show_filtered_data_checkbox.isChecked() else 3 if not self.filter_z.isChecked() else 1), name="Z-axis")
             
-            self.graph.setXRange(0, len(module) - 1)
+            self.module = np.sqrt(self.acceleretion_data[0]**2 + self.acceleretion_data[1]**2 + self.acceleretion_data[2]**2)
+            curve_m = self.module_graph.plot(self.x[:len(self.module)], self.module, pen=pg.mkPen(color="#00a67a" if not self.show_filtered_data_checkbox.isChecked() else "#00a67a" if not self.filter_module.isChecked() else "gray", width=3 if not self.show_filtered_data_checkbox.isChecked() else 3 if not self.filter_module.isChecked() else 1), name="Module")
+            
+            self.graph.setXRange(0, self.x[-1])
             self.graph.setYRange(min(min(self.acceleretion_data[0]), min(self.acceleretion_data[1]), min(self.acceleretion_data[2])), max(max(self.acceleretion_data[0]), max(self.acceleretion_data[1]), max(self.acceleretion_data[2])))
-            self.module_graph.setXRange(0, len(module) - 1)
-            self.module_graph.setYRange(min(module), max(module))
+            self.module_graph.setXRange(0, self.x[-1])
+            self.module_graph.setYRange(min(self.module), max(self.module))
             
+            if self.show_filtered_data_checkbox.isChecked():
+                colors = ["red", "green", "blue"]
+                for i, graph in enumerate([self.x_graph, self.y_graph, self.z_graph]):
+                    filtered = self.filtered_data[i]
+
+                    if filtered is not None:
+                        graph.plot(
+                            self.x[:len(filtered)],
+                            filtered,
+                            pen=pg.mkPen(
+                                color=colors[i],
+                                width=2
+                            ),
+                            name="Filtered"
+                        )
+                        
+                for i in range(3):
+                    filtered = self.filtered_data[i]
+
+                    if filtered is not None:
+                        self.graph.plot(
+                            self.x[:len(filtered)],
+                            filtered,
+                            pen=pg.mkPen(
+                                color=colors[i],
+                                width=2,
+                                style=Qt.PenStyle.DashLine
+                            ),
+                            name=f"Filtered {colors[i]}"
+                        )
+                        
+                if self.filtered_module is not None:
+                    self.module_graph.plot(
+                        self.x[:len(self.filtered_module)],
+                        self.filtered_module,
+                        pen=pg.mkPen("#00a67a", width=2),
+                        name="Filtered module"
+                    )
+                                
             self.curves = {
                 "XYZ": [curve_x, curve_y, curve_z],
                 "X": [curve_x],
@@ -632,13 +748,131 @@ class MainWindow(QMainWindow):
             cursors[cursor_id].setValue(x)
     
     def get_frequency(self):
-        pass
+        with open("assets/settings.json", "r") as f:
+            data = json.load(f)
+        return data["frequency"]
     
     def set_frequency(self, frequency):
-        pass
+        with open("assets/settings.json", "w") as f:
+            json.dump({"frequency":frequency}, f, ensure_ascii=False, indent=4)
+        self.frequency = frequency
     
     def clear_data(self):
         pass
+    
+    def apply_filter(self):
+        # Перевірка наявності даних
+        if len(self.acceleretion_data[0]) == 0:
+            QMessageBox.warning(
+                self,
+                "Filter error",
+                "No data loaded!"
+            )
+            return
+
+        axes = [
+            self.filter_x.isChecked(),
+            self.filter_y.isChecked(),
+            self.filter_z.isChecked()
+        ]
+
+        if not any(axes) and not self.filter_module.isChecked():
+            QMessageBox.warning(
+                self,
+                "Filter error",
+                "Select at least one axis!"
+            )
+            return
+
+        try:
+            if any(axes):
+                self.filtered_data = filter_axes(
+                    self.acceleretion_data,
+                    axes,
+                    self.filter_type.currentData(),
+                    self.cutoff_frequency.value(),
+                    self.frequency,
+                    order=4
+                )
+
+            if self.filter_module.isChecked():
+                self.filtered_module = apply_filter(
+                    self.module,
+                    self.filter_type.currentData(),
+                    self.cutoff_frequency.value(),
+                    self.frequency,
+                    order=4
+                )
+                
+            self.update_graph()
+
+        except (ValueError, TypeError) as e:
+            QMessageBox.warning(
+                self,
+                "Filter error",
+                str(e)
+            )
+    
+    def show_filtered_data(self):
+        if self.show_filtered_data_checkbox.isChecked():
+            self.filter.show()
+            self.update_graph()
+        else:
+            self.filter.hide()
+            self.update_graph()
+    
+    def search_events(self):
+        axes = [
+            self.filtered_data[i]
+            if self.filtered_data[i] is not None
+            else self.acceleretion_data[i]
+            for i in range(3)
+        ]
+
+        magnitude = np.sqrt(
+            axes[0]**2 +
+            axes[1]**2 +
+            axes[2]**2
+        )
+
+        baseline = np.median(magnitude)
+
+        impact_signal = np.abs(magnitude - baseline)
+
+        self.events = detect_peaks(
+            impact_signal,
+            self.x,
+            self.frequency,
+            height=2.0,
+            prominence=1.0,
+            distance=0.2
+        )
+
+        self.update_events_table()
+        self.update_graph()
+            
+    def update_events_table(self):
+        self.events_table.setRowCount(0)
+
+        for i, event in enumerate(self.events):
+
+            row = self.events_table.rowCount()
+            self.events_table.insertRow(row)
+
+            values = [
+                str(i + 1),
+                f"{event['start_time']:.3f}",
+                f"{event['end_time']:.3f}",
+                f"{event['duration']:.3f}",
+                f"{event['peak_value']:.3f}"
+            ]
+
+            for col, value in enumerate(values):
+                self.events_table.setItem(
+                    row,
+                    col,
+                    QTableWidgetItem(value)
+                )
     
 class SerialReader(QThread):
     data_received = Signal(bytes)
