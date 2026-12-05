@@ -9,7 +9,7 @@ from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QFileDialog, QMainWindow, QApplication, QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QLineEdit, QCheckBox, QComboBox, QMessageBox, QScrollArea, QRadioButton, QTableWidget, QTableWidgetItem, QDoubleSpinBox
 from PySide6.QtCore import Qt, QThread, Signal
 from signal_processing import filter_axes, apply_filter
-from event_detection import detect_threshold_events, detect_peaks
+from event_detection import detect_threshold_events, detect_peaks, detect_impacts
 
 def is_float(s):
     try:
@@ -37,6 +37,7 @@ class MainWindow(QMainWindow):
         ]
         self.filtered_module = None
         self.events = []
+        self.impacts = []
 
         self.setWindowTitle("Data visualization system for an acceleration tracker")
         self.resize(970, 770)
@@ -169,6 +170,12 @@ class MainWindow(QMainWindow):
         self.events_label = QLabel("Event detection")
         self.events_label.setFont(QFont("Arial", 14, QFont.Bold))
         self.events_layout.addWidget(self.events_label)
+
+        self.intervals_label = QLabel("Intervals detection")
+        self.intervals_label.setFont(QFont("Arial", 14, QFont.Bold))
+        self.intervals_label.setStyleSheet("padding: 0px; margin: 0px; padding-left: 5px;")
+        self.intervals_label.setContentsMargins(0, 0, 0, 0)
+        self.events_layout.addWidget(self.intervals_label)
         
         self.event_graph = "M"
         self.event_graph_layout = QHBoxLayout()
@@ -238,9 +245,63 @@ class MainWindow(QMainWindow):
 
         # Оновлення видимості полів при зміні режиму
         self.event_mode.currentIndexChanged.connect(self.change_event_mode)
-        
-        
-        
+
+        # Impact / sharp-change detection (separate from interval detection)
+        self.impacts_widget = QWidget()
+        self.impacts_layout = QVBoxLayout(self.impacts_widget)
+
+        self.impacts_label = QLabel("Impact detection")
+        self.impacts_label.setFont(QFont("Arial", 14, QFont.Bold))
+        self.impacts_label.setStyleSheet("padding: 0px; margin: 0px; padding-left: 5px;")
+        self.impacts_label.setContentsMargins(0, 0, 0, 0)
+        self.impacts_layout.addWidget(self.impacts_label)
+
+        self.impact_mode = QComboBox()
+        self.impact_mode.addItem("Signal peaks", "peaks")
+        self.impact_mode.addItem("Sharp changes", "changes")
+        self.impacts_layout.addWidget(self.impact_mode)
+
+        self.impact_height = QDoubleSpinBox()
+        self.impact_height.setRange(0.0, 1e9)
+        self.impact_height.setDecimals(3)
+        self.impact_height.setValue(2.0)
+        self.impact_height.setPrefix("Minimum peak strength: ")
+        self.impacts_layout.addWidget(self.impact_height)
+
+        self.impact_prominence = QDoubleSpinBox()
+        self.impact_prominence.setRange(0.0, 1e9)
+        self.impact_prominence.setDecimals(3)
+        self.impact_prominence.setValue(1.0)
+        self.impact_prominence.setPrefix("Minimum prominence: ")
+        self.impacts_layout.addWidget(self.impact_prominence)
+
+        self.impact_distance = QDoubleSpinBox()
+        self.impact_distance.setRange(0.001, 60.0)
+        self.impact_distance.setDecimals(3)
+        self.impact_distance.setValue(0.05)
+        self.impact_distance.setSuffix(" s minimum distance")
+        self.impacts_layout.addWidget(self.impact_distance)
+
+        self.find_impacts_button = QPushButton("Find impacts")
+        self.find_impacts_button.clicked.connect(self.search_impacts)
+        self.impacts_layout.addWidget(self.find_impacts_button)
+
+        self.impacts_table = QTableWidget(0, 5)
+        self.impacts_table.setHorizontalHeaderLabels([
+            "№", "Time", "Signal value", "Peak strength", "Prominence"
+        ])
+        self.impacts_table.setFixedHeight(
+            self.impacts_table.horizontalHeader().height()
+            + 5 * self.impacts_table.verticalHeader().defaultSectionSize() + 2
+        )
+        self.impacts_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.impacts_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.impacts_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.impacts_layout.addWidget(self.impacts_table)
+
+        self.settings_layout.addWidget(self.impacts_widget)
+        self.impacts_widget.hide()
+
         self.settings_layout.addStretch()
         self.body_layout.addWidget(settings_scroll_area)
 
@@ -500,6 +561,9 @@ class MainWindow(QMainWindow):
             self.filtered_data = [None, None, None]
             self.filtered_module = None
             self.events = []
+            self.impacts = []
+            self.update_intervals_table()
+            self.update_impacts_table()
             self.cursor_positions = {
                 name: [None, None, None, None]
                 for name in self.graphs
@@ -682,7 +746,27 @@ class MainWindow(QMainWindow):
                             pen=pg.mkPen(255, 165, 0, width=2)
                         )
 
-                        self.graphs[self.event_graph].addItem(region)
+                        self.graphs[self.event_graph].addItem(marker)
+
+                target_graph = self.graphs[self.event_graph]
+                for impact in self.impacts:
+                    marker = pg.InfiniteLine(
+                        pos=impact["time"],
+                        angle=90,
+                        movable=False,
+                        pen=pg.mkPen(150, 70, 210, width=2)
+                    )
+                    target_graph.addItem(marker)
+
+                    point = pg.ScatterPlotItem(
+                        x=[impact["time"]],
+                        y=[impact["peak_value"]],
+                        size=9,
+                        symbol="o",
+                        pen=pg.mkPen(150, 70, 210, width=1),
+                        brush=pg.mkBrush(190, 140, 240, 220)
+                    )
+                    target_graph.addItem(point)
                                 
             self.curves = {
                 "XYZ": [curve_x, curve_y, curve_z],
@@ -939,6 +1023,7 @@ class MainWindow(QMainWindow):
             
             if self.show_event_detection_checkbox.isChecked():
                 self.search_events()
+                self.search_impacts()
             self.update_graph()
             reload_cursors()
 
@@ -958,6 +1043,7 @@ class MainWindow(QMainWindow):
             self.update_graph()
         if self.show_event_detection_checkbox.isChecked():
             self.search_events()
+            self.search_impacts()
     
     def update_intervals_table(self):
         self.events_table.setRowCount(0)
@@ -1047,11 +1133,84 @@ class MainWindow(QMainWindow):
     def show_event_detection(self):
         if self.show_event_detection_checkbox.isChecked():
             self.events_widget.show()
+            self.impacts_widget.show()
             self.update_graph()
         else:
             self.events_widget.hide()
+            self.impacts_widget.hide()
             self.update_graph()
     
+    def update_impacts_table(self):
+        self.impacts_table.setRowCount(0)
+
+        for i, impact in enumerate(self.impacts):
+            row = self.impacts_table.rowCount()
+            self.impacts_table.insertRow(row)
+
+            values = [
+                str(i + 1),
+                f"{impact['time']:.4f} s",
+                f"{impact['peak_value']:.4f}",
+                f"{impact['peak_strength']:.4f}",
+                f"{impact['prominence']:.4f}"
+            ]
+
+            for col, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.impacts_table.setItem(row, col, item)
+
+        self.impacts_table.resizeColumnsToContents()
+
+    def search_impacts(self):
+        if len(self.acceleretion_data[0]) == 0:
+            QMessageBox.warning(self, "Impact detection", "No data loaded!")
+            return
+
+        axes = [
+            self.filtered_data[i]
+            if self.filtered_data[i] is not None and self.show_filtered_data_checkbox.isChecked()
+            else self.acceleretion_data[i]
+            for i in range(3)
+        ]
+
+        if self.filtered_module is not None and self.show_filtered_data_checkbox.isChecked():
+            module = self.filtered_module
+        else:
+            module = self.module
+
+        if self.event_graph == "X":
+            data = axes[0]
+        elif self.event_graph == "Y":
+            data = axes[1]
+        elif self.event_graph == "Z":
+            data = axes[2]
+        else:
+            data = module
+
+        try:
+            data = np.asarray(data, dtype=float)
+            time = np.asarray(self.x, dtype=float)
+            length = min(len(data), len(time))
+            if length < 3:
+                raise ValueError("At least three samples are required to detect peaks")
+
+            self.impacts = detect_impacts(
+                data[:length],
+                time[:length],
+                self.frequency,
+                height=self.impact_height.value(),
+                prominence=self.impact_prominence.value(),
+                distance=self.impact_distance.value(),
+                mode=self.impact_mode.currentData()
+            )
+
+            self.update_impacts_table()
+            self.update_graph()
+
+        except (ValueError, TypeError) as e:
+            QMessageBox.warning(self, "Impact detection error", str(e))
+
     def event_graph_changed(self):
         btn = self.sender()
         if btn.isChecked():

@@ -82,3 +82,52 @@ def detect_peaks(data, time, fs,
         })
 
     return events
+
+
+
+def detect_impacts(data, time, fs, height, prominence, distance, mode="peaks"):
+    """Find impact-like peaks or rapid changes in a sampled signal.
+
+    mode="peaks": finds positive and negative signal peaks by using abs(data).
+    mode="changes": finds peaks of the absolute first derivative.
+    """
+    data = np.asarray(data, dtype=float)
+    time = np.asarray(time, dtype=float)
+
+    if data.ndim != 1 or time.ndim != 1:
+        raise ValueError("Data and time must be one-dimensional arrays")
+    if len(data) != len(time):
+        raise ValueError("Data and time arrays must have the same length")
+    if len(data) < 3:
+        return []
+    if fs <= 0:
+        raise ValueError("Sampling frequency must be greater than zero")
+    if distance < 0:
+        raise ValueError("Minimum distance cannot be negative")
+
+    if mode == "peaks":
+        peak_signal = np.abs(data)
+    elif mode == "changes":
+        # Approximate signal derivative in signal-units per second.
+        peak_signal = np.abs(np.diff(data, prepend=data[0])) * fs
+    else:
+        raise ValueError(f"Unknown impact detection mode: {mode}")
+
+    peaks, properties = find_peaks(
+        peak_signal,
+        height=height,
+        prominence=prominence,
+        distance=max(1, int(round(distance * fs)))
+    )
+
+    impacts = []
+    for i, peak in enumerate(peaks):
+        impacts.append({
+            "time": float(time[peak]),
+            "peak_value": float(data[peak]),
+            "peak_strength": float(peak_signal[peak]),
+            "prominence": float(properties["prominences"][i]),
+            "index": int(peak)
+        })
+
+    return impacts
