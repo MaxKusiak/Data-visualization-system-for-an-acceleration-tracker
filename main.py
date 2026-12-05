@@ -81,6 +81,11 @@ class MainWindow(QMainWindow):
         # self.ports_list.currentIndexChanged.connect(self.port_changed)
         self.settings_layout.addWidget(self.ports_list)
         
+        self.refresh_ports_but = QPushButton("Refresh ports list")
+        self.refresh_ports_but.clicked.connect(self.refresh_ports_list)
+        self.refresh_ports_but.setObjectName("refresh_but")
+        self.settings_layout.addWidget(self.refresh_ports_but)
+        
         self.rate_label = QLabel("Baud Rate")
         self.rate_label.setStyleSheet("padding: 0px; margin: 0px; padding-left: 5px;")
         self.rate_label.setContentsMargins(0, 5, 0, 0)
@@ -113,15 +118,9 @@ class MainWindow(QMainWindow):
         self.filter = QWidget()
         self.filter_layout = QVBoxLayout(self.filter)
         
-        self.events_table = QTableWidget(0, 5)
-        self.events_table.setHorizontalHeaderLabels([
-            "№",
-            "Start",
-            "End",
-            "Duration",
-            "Maximum"
-        ])
-        self.filter_layout.addWidget(self.events_table)
+        self.filter_label = QLabel("Filter settings")
+        self.filter_label.setFont(QFont("Arial", 14, QFont.Bold))
+        self.filter_layout.addWidget(self.filter_label)
         
         # Тип фільтра
         self.filter_type = QComboBox()
@@ -162,6 +161,85 @@ class MainWindow(QMainWindow):
         self.filter_layout.addStretch()
         self.settings_layout.addWidget(self.filter)
         self.filter.hide()
+        
+        # Event detection
+        self.events_widget = QWidget()
+        self.events_layout = QVBoxLayout(self.events_widget)
+
+        self.events_label = QLabel("Event detection")
+        self.events_label.setFont(QFont("Arial", 14, QFont.Bold))
+        self.events_layout.addWidget(self.events_label)
+        
+        self.event_graph = "M"
+        self.event_graph_layout = QHBoxLayout()
+        self.event_x = QRadioButton("X-axis")
+        self.event_y = QRadioButton("Y-axis")
+        self.event_z = QRadioButton("Z-axis")
+        self.event_module = QRadioButton("Module")
+        self.event_module.setChecked(True)
+        self.event_x.toggled.connect(self.event_graph_changed)
+        self.event_y.toggled.connect(self.event_graph_changed)
+        self.event_z.toggled.connect(self.event_graph_changed)
+        self.event_module.toggled.connect(self.event_graph_changed)
+        self.event_graph_layout.addWidget(self.event_x)
+        self.event_graph_layout.addWidget(self.event_y)
+        self.event_graph_layout.addWidget(self.event_z)
+        self.event_graph_layout.addWidget(self.event_module)
+        self.events_layout.addLayout(self.event_graph_layout)
+
+        # Режим пошуку
+        self.event_mode = QComboBox()
+        self.event_mode.addItem("Above threshold", "above")
+        self.event_mode.addItem("Within range", "range")
+        self.events_layout.addWidget(self.event_mode)
+
+        # Порогове значення
+        self.event_threshold = QDoubleSpinBox()
+        self.event_threshold.setRange(-1e9, 1e9)
+        self.event_threshold.setValue(2.0)
+        self.event_threshold.setDecimals(3)
+        self.event_threshold.setPrefix("Threshold: ")
+        self.events_layout.addWidget(self.event_threshold)
+
+        # Нижня та верхня межі
+        self.event_lower = QDoubleSpinBox()
+        self.event_lower.setRange(-1e9, 1e9)
+        self.event_lower.setValue(1.0)
+        self.event_lower.setDecimals(3)
+        self.event_lower.setPrefix("Lower: ")
+        self.events_layout.addWidget(self.event_lower)
+        self.event_lower.hide()
+
+        self.event_upper = QDoubleSpinBox()
+        self.event_upper.setRange(-1e9, 1e9)
+        self.event_upper.setValue(3.0)
+        self.event_upper.setDecimals(3)
+        self.event_upper.setPrefix("Upper: ")
+        self.events_layout.addWidget(self.event_upper)
+        self.event_upper.hide()
+
+        # Кнопка пошуку
+        self.find_events_button = QPushButton("Find the intervals")
+        self.find_events_button.clicked.connect(self.search_events)
+        self.events_layout.addWidget(self.find_events_button)
+
+        # Таблиця подій
+        self.events_table = QTableWidget(0, 5)
+        self.events_table.setHorizontalHeaderLabels([
+            "№", "Start", "End", "Duration", "Maximum"
+        ])
+        self.events_table.setFixedHeight(self.events_table.horizontalHeader().height() + 5 * self.events_table.verticalHeader().defaultSectionSize() + 2)
+        self.events_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.events_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.events_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.events_layout.addWidget(self.events_table)
+        self.settings_layout.addWidget(self.events_widget)
+        self.events_widget.hide()
+
+        # Оновлення видимості полів при зміні режиму
+        self.event_mode.currentIndexChanged.connect(self.change_event_mode)
+        
+        
         
         self.settings_layout.addStretch()
         self.body_layout.addWidget(settings_scroll_area)
@@ -264,6 +342,11 @@ class MainWindow(QMainWindow):
         self.show_filtered_data_checkbox.setChecked(False)
         self.show_filtered_data_checkbox.stateChanged.connect(self.show_filtered_data)
         self.sync_layout2.addWidget(self.show_filtered_data_checkbox)
+        
+        self.show_event_detection_checkbox = QCheckBox("Show event detection")
+        self.show_event_detection_checkbox.setChecked(False)
+        self.show_event_detection_checkbox.stateChanged.connect(self.show_event_detection)
+        self.sync_layout2.addWidget(self.show_event_detection_checkbox)
 
         self.sync_layout2.addStretch()
         self.graph_container_layout.addLayout(self.sync_layout2)
@@ -361,7 +444,12 @@ class MainWindow(QMainWindow):
             "X": None,
             "Y": None,
             "Z": None,
-            "M": None
+            "M": None,
+            "fXYZ": None, 
+            "fX": None,
+            "fY": None,
+            "fZ": None,
+            "fM": None
         }
         self.cursors = {}
         self.cursor_positions = {
@@ -410,6 +498,12 @@ class MainWindow(QMainWindow):
                                       np.array([]), 
                                       np.array([])]
             self.filtered_data = [None, None, None]
+            self.filtered_module = None
+            self.events = []
+            self.cursor_positions = {
+                name: [None, None, None, None]
+                for name in self.graphs
+            }
             
             with open(file_path, 'rb') as file:
                 data = file.read()
@@ -491,10 +585,13 @@ class MainWindow(QMainWindow):
     def clear_graph(self, graph_name):
         graph = self.graphs[graph_name]
         graph.clear()
-        for cursor in self.cursors[graph_name]:
+        for i, cursor in enumerate(self.cursors[graph_name]):
             graph.addItem(cursor)
-            cursor.setVisible(False)
-        self.cursor_positions[graph_name] = [None, None, None, None]
+            if self.show_cursors_checkbox.isChecked() and self.cursor_positions[graph_name][i] is not None:
+                cursor.setVisible(True)
+            else:
+                cursor.setVisible(False)
+        # self.cursor_positions[graph_name] = [None, None, None, None]
 
     def update_graph(self):
         for name in self.graphs:
@@ -521,13 +618,14 @@ class MainWindow(QMainWindow):
             self.module_graph.setXRange(0, self.x[-1])
             self.module_graph.setYRange(min(self.module), max(self.module))
             
+            f_curves = [curve_x, curve_y, curve_z, curve_m]
             if self.show_filtered_data_checkbox.isChecked():
                 colors = ["red", "green", "blue"]
                 for i, graph in enumerate([self.x_graph, self.y_graph, self.z_graph]):
                     filtered = self.filtered_data[i]
 
                     if filtered is not None:
-                        graph.plot(
+                        f_curves[i] = graph.plot(
                             self.x[:len(filtered)],
                             filtered,
                             pen=pg.mkPen(
@@ -553,19 +651,50 @@ class MainWindow(QMainWindow):
                         )
                         
                 if self.filtered_module is not None:
-                    self.module_graph.plot(
+                    f_curves[3] = self.module_graph.plot(
                         self.x[:len(self.filtered_module)],
                         self.filtered_module,
                         pen=pg.mkPen("#00a67a", width=2),
                         name="Filtered module"
                     )
                                 
+            if self.show_event_detection_checkbox.isChecked():
+                for event in self.events:
+                    start = event["start_time"]
+                    end = event["end_time"]
+
+                    if end > start:
+                        region = pg.LinearRegionItem(
+                            values=(start, end),
+                            movable=False,
+                            brush=pg.mkBrush(255, 165, 0, 45),
+                            pen=pg.mkPen(255, 165, 0, 150)
+                        )
+
+                        self.graphs[self.event_graph].addItem(region)
+
+                    else:
+                        # Якщо подія складається лише з одного виміру
+                        marker = pg.InfiniteLine(
+                            pos=start,
+                            angle=90,
+                            movable=False,
+                            pen=pg.mkPen(255, 165, 0, width=2)
+                        )
+
+                        self.graphs[self.event_graph].addItem(region)
+                                
             self.curves = {
                 "XYZ": [curve_x, curve_y, curve_z],
                 "X": [curve_x],
                 "Y": [curve_y],
                 "Z": [curve_z],
-                "M": [curve_m]
+                "M": [curve_m],
+                "fXYZ": f_curves[:3] if any(f_curves[:3]) else None,
+                "fX": [f_curves[0]] if f_curves[0] is not None else None,
+                "fY": [f_curves[1]] if f_curves[1] is not None else None,
+                "fZ": [f_curves[2]] if f_curves[2] is not None else None,
+                "fM": [f_curves[3]] if f_curves[3] is not None else None
             }
     
     def change_cursor_x1(self):
@@ -600,10 +729,10 @@ class MainWindow(QMainWindow):
     def get_y_text(self, graph_name, cursor_index):
         s = ""
         y_m = []
-        if self.curves[graph_name] != None and self.cursor_positions[graph_name][cursor_index] != None:
+        if (self.curves[graph_name if not self.show_filtered_data_checkbox.isChecked() else "f" + graph_name] != None) and (self.cursor_positions[graph_name][cursor_index] != None):
             if graph_name == "XYZ":
                 m = []
-                for curve in self.curves[graph_name]:
+                for curve in self.curves[graph_name if not self.show_filtered_data_checkbox.isChecked() else "f" + graph_name]:
                     x_data, y_data = curve.getData()
                     if x_data is None or len(x_data) == 0:
                         continue
@@ -613,7 +742,7 @@ class MainWindow(QMainWindow):
                     m.append(round(y, 5))
                 s = f"Y{cursor_index + 1}: X-axis: {m[0]}\nY-axis: {m[1]}\nZ-axis: {m[2]}"
             else:
-                x_data, y_data = self.curves[graph_name][0].getData()
+                x_data, y_data = self.curves[graph_name if not self.show_filtered_data_checkbox.isChecked() else "f" + graph_name][0].getData()
                 if not (x_data is None or len(x_data) == 0):   
                     y = np.interp(self.cursor_positions[graph_name][cursor_index], x_data, y_data)
                     y_m.append(y)
@@ -761,6 +890,12 @@ class MainWindow(QMainWindow):
         pass
     
     def apply_filter(self):
+        def reload_cursors():
+            for name, positions in self.cursor_positions.items():
+                if positions[0] is not None:
+                    self.cursor_x_changed(name, positions[0], 0)
+                if positions[1] is not None:
+                    self.cursor_x_changed(name, positions[1], 1)
         # Перевірка наявності даних
         if len(self.acceleretion_data[0]) == 0:
             QMessageBox.warning(
@@ -777,13 +912,11 @@ class MainWindow(QMainWindow):
         ]
 
         if not any(axes) and not self.filter_module.isChecked():
-            QMessageBox.warning(
-                self,
-                "Filter error",
-                "Select at least one axis!"
-            )
+            self.filtered_data = [None, None, None]
+            self.filtered_module = None
+            self.update_graph()
+            reload_cursors()
             return
-
         try:
             if any(axes):
                 self.filtered_data = filter_axes(
@@ -803,8 +936,11 @@ class MainWindow(QMainWindow):
                     self.frequency,
                     order=4
                 )
-                
+            
+            if self.show_event_detection_checkbox.isChecked():
+                self.search_events()
             self.update_graph()
+            reload_cursors()
 
         except (ValueError, TypeError) as e:
             QMessageBox.warning(
@@ -820,59 +956,106 @@ class MainWindow(QMainWindow):
         else:
             self.filter.hide()
             self.update_graph()
+        if self.show_event_detection_checkbox.isChecked():
+            self.search_events()
     
-    def search_events(self):
-        axes = [
-            self.filtered_data[i]
-            if self.filtered_data[i] is not None
-            else self.acceleretion_data[i]
-            for i in range(3)
-        ]
-
-        magnitude = np.sqrt(
-            axes[0]**2 +
-            axes[1]**2 +
-            axes[2]**2
-        )
-
-        baseline = np.median(magnitude)
-
-        impact_signal = np.abs(magnitude - baseline)
-
-        self.events = detect_peaks(
-            impact_signal,
-            self.x,
-            self.frequency,
-            height=2.0,
-            prominence=1.0,
-            distance=0.2
-        )
-
-        self.update_events_table()
-        self.update_graph()
-            
-    def update_events_table(self):
+    def update_intervals_table(self):
         self.events_table.setRowCount(0)
 
         for i, event in enumerate(self.events):
-
             row = self.events_table.rowCount()
             self.events_table.insertRow(row)
 
             values = [
                 str(i + 1),
-                f"{event['start_time']:.3f}",
-                f"{event['end_time']:.3f}",
-                f"{event['duration']:.3f}",
+                f"{event['start_time']:.3f} s",
+                f"{event['end_time']:.3f} s",
+                f"{event['duration']:.3f} s",
                 f"{event['peak_value']:.3f}"
             ]
 
             for col, value in enumerate(values):
-                self.events_table.setItem(
-                    row,
-                    col,
-                    QTableWidgetItem(value)
+                item = QTableWidgetItem(value)
+                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.events_table.setItem(row, col, item)
+
+        self.events_table.resizeColumnsToContents()
+    
+    def search_events(self):
+        if len(self.acceleretion_data[0]) == 0:
+            QMessageBox.warning(self, "Event detection", "No data loaded!")
+            return
+
+        # Беремо відфільтровані дані, якщо вони є,
+        # інакше використовуємо початкові
+        axes = [
+            self.filtered_data[i]
+            if (self.filtered_data[i] is not None) and self.show_filtered_data_checkbox.isChecked()
+            else self.acceleretion_data[i]
+            for i in range(3)
+        ]
+
+        # Обчислюємо модуль прискорення
+        if (self.filtered_module is not None) and self.show_filtered_data_checkbox.isChecked():
+            module = self.filtered_module
+        else:
+            module = self.module
+            
+        data = []
+        if self.event_graph == "X":
+            data = axes[0]
+        elif self.event_graph == "Y":
+            data = axes[1]
+        elif self.event_graph == "Z":
+            data = axes[2]
+        elif self.event_graph == "M":
+            data = module
+
+        mode = self.event_mode.currentData()
+
+        try:
+            if mode == "above":
+                self.events = detect_threshold_events(
+                    data,
+                    self.x,
+                    mode="above",
+                    threshold=self.event_threshold.value()
                 )
+
+            elif mode == "range":
+                self.events = detect_threshold_events(
+                    data,
+                    self.x,
+                    mode="range",
+                    lower=self.event_lower.value(),
+                    upper=self.event_upper.value()
+                )
+
+            self.update_intervals_table()
+            self.update_graph()
+
+        except (ValueError, TypeError) as e:
+            QMessageBox.warning(self, "Event detection error", str(e))
+                
+    def change_event_mode(self):
+        mode = self.event_mode.currentData()
+        self.event_threshold.setVisible(mode == "above")
+
+        self.event_lower.setVisible(mode == "range")
+        self.event_upper.setVisible(mode == "range")
+    
+    def show_event_detection(self):
+        if self.show_event_detection_checkbox.isChecked():
+            self.events_widget.show()
+            self.update_graph()
+        else:
+            self.events_widget.hide()
+            self.update_graph()
+    
+    def event_graph_changed(self):
+        btn = self.sender()
+        if btn.isChecked():
+            self.event_graph = btn.text()[0]
     
 class SerialReader(QThread):
     data_received = Signal(bytes)

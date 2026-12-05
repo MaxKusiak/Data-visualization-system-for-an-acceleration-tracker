@@ -2,10 +2,38 @@ import numpy as np
 from scipy.signal import find_peaks
 
 
-def detect_threshold_events(data, time, threshold):
+def detect_threshold_events(data, time, mode="above",
+                            threshold=None, lower=None, upper=None):
 
-    mask = data >= threshold
+    data = np.asarray(data, dtype=float)
+    time = np.asarray(time, dtype=float)
 
+    if len(data) != len(time):
+        raise ValueError("Data and time arrays must have the same length")
+
+    if len(data) == 0:
+        return []
+
+    # Формуємо маску відповідно до режиму
+    if mode == "above":
+        if threshold is None:
+            raise ValueError("Threshold is not specified")
+
+        mask = data >= threshold
+
+    elif mode == "range":
+        if lower is None or upper is None:
+            raise ValueError("Both range boundaries must be specified")
+
+        if lower > upper:
+            raise ValueError("Lower boundary cannot be greater than upper")
+
+        mask = (data >= lower) & (data <= upper)
+
+    else:
+        raise ValueError(f"Unknown detection mode: {mode}")
+
+    # Знаходимо переходи False -> True та True -> False
     changes = np.diff(
         np.concatenate(([False], mask, [False])).astype(int)
     )
