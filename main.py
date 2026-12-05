@@ -239,6 +239,7 @@ class MainWindow(QMainWindow):
         self.events_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.events_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.events_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.events_table.cellClicked.connect(self.focus_event)
         self.events_layout.addWidget(self.events_table)
         self.settings_layout.addWidget(self.events_widget)
         self.events_widget.hide()
@@ -297,6 +298,7 @@ class MainWindow(QMainWindow):
         self.impacts_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.impacts_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.impacts_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.impacts_table.cellClicked.connect(self.focus_impact)
         self.impacts_layout.addWidget(self.impacts_table)
 
         self.settings_layout.addWidget(self.impacts_widget)
@@ -1215,6 +1217,45 @@ class MainWindow(QMainWindow):
         btn = self.sender()
         if btn.isChecked():
             self.event_graph = btn.text()[0]
+    
+    def focus_event(self, row, column):
+        if row >= len(self.events):
+            return
+
+        event = self.events[row]
+
+        start = event["start_time"]
+        end = event["end_time"]
+
+        # Запас часу навколо інтервалу
+        margin = max((end - start) * 0.5, 0.1)
+
+        left = start - margin
+        right = end + margin
+
+        graph = self.graphs[self.event_graph]
+
+        graph.setXRange(left, right, padding=0)
+        graph.enableAutoRange(axis=pg.ViewBox.YAxis)
+    
+    def focus_impact(self, row, column):
+        if row >= len(self.impacts):
+            return
+
+        impact = self.impacts[row]
+
+        impact_time = impact["time"]
+
+        # Показуємо 0.5 секунди до і після удару
+        window = 0.5
+
+        left = impact_time - window
+        right = impact_time + window
+
+        graph = self.graphs[self.event_graph]
+
+        graph.setXRange(left, right, padding=0)
+        graph.enableAutoRange(axis=pg.ViewBox.YAxis)
     
 class SerialReader(QThread):
     data_received = Signal(bytes)

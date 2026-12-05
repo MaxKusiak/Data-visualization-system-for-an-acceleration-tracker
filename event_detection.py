@@ -33,7 +33,6 @@ def detect_threshold_events(data, time, mode="above",
     else:
         raise ValueError(f"Unknown detection mode: {mode}")
 
-    # Знаходимо переходи False -> True та True -> False
     changes = np.diff(
         np.concatenate(([False], mask, [False])).astype(int)
     )
