@@ -4,6 +4,8 @@ import numpy as np
 import struct
 import pyqtgraph as pg
 import serial
+from datetime import datetime
+import os
 from serial.tools import list_ports
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QFileDialog, QMainWindow, QApplication, QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QLineEdit, QCheckBox, QComboBox, QMessageBox, QScrollArea, QRadioButton, QTableWidget, QTableWidgetItem, QDoubleSpinBox
@@ -26,9 +28,11 @@ class MainWindow(QMainWindow):
                                   np.array([]), 
                                   np.array([])]
         self.module = np.array([])
-        self.data_file_path = "data.bin"
-        with open(self.data_file_path, "wb") as file:
-            pass
+        self.data_file_path = "data.json"
+        with open(self.data_file_path, "w") as file:
+            json.dump({"data_file": "data.bin"}, file)
+        with open("data.bin", "wb") as file:
+            file.write(b"")
         self.frequency = self.get_frequency()
         self.filtered_data = [
             None,
@@ -559,7 +563,7 @@ class MainWindow(QMainWindow):
 
     def open_file(self):
         try:
-            file_path, _ = QFileDialog.getOpenFileName(self, "Open File", "", "All Files (*.bin);;Text Files (*.bin)")
+            file_path, _ = QFileDialog.getOpenFileName(self, "Open File", "", "All Files (*.json);;Text Files (*.json)")
             self.load_file(file_path)
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Failed to open the file:\n{e}")
@@ -569,18 +573,9 @@ class MainWindow(QMainWindow):
             self.acceleretion_data = [np.array([]), 
                                       np.array([]), 
                                       np.array([])]
-            self.filtered_data = [None, None, None]
-            self.filtered_module = None
-            self.events = []
-            self.impacts = []
-            self.update_intervals_table()
-            self.update_impacts_table()
-            self.cursor_positions = {
-                name: [None, None, None, None]
-                for name in self.graphs
-            }
+            self.data_file_path = file_path
             
-            with open(file_path, 'rb') as file:
+            with open(f"{file_path[:-5]}.bin", 'rb') as file:
                 data = file.read()
             measurements = list(struct.iter_unpack("<fff", data))
             for measurement in measurements:
@@ -592,18 +587,121 @@ class MainWindow(QMainWindow):
                 # self.x2_limit.setText(str(len(self.acceleretion_data[0]) - 1))
                 # self.x = np.linspace(0, len(self.acceleretion_data[0]) - 1, len(self.acceleretion_data[0]))
                 self.x = (np.arange(len(self.acceleretion_data[0])) / self.frequency)
+            
+            with open(file_path, "r") as json_file:
+                data = json.load(json_file)
+            self.frequency = data.get("frequency", self.frequency)
+            self.filter_x.setChecked(data.get("filtered_axes", [False, False, False, False])[0])
+            self.filter_y.setChecked(data.get("filtered_axes", [False, False, False, False])[1])
+            self.filter_z.setChecked(data.get("filtered_axes", [False, False, False, False])[2])
+            self.filter_module.setChecked(data.get("filtered_axes", [False, False, False, False])[3])
+            self.filtered_axes = data.get("filtered_axes", {"x": False, "y": False, "z": False, "module": False})
+            self.filter_type.setCurrentIndex(self.filter_type.findData(data.get("filter_type", "lowpass")))
+            self.cutoff_frequency.setValue(data.get("cutoff_frequency", self.frequency / 2 - 0.1))
+            self.sync_cursors_checkbox.setChecked(data.get("sync_cursors", False))
+            self.show_filtered_data_checkbox.setChecked(data.get("show_filtered_data", False))
+            self.show_event_detection_checkbox.setChecked(data.get("show_event_detection", False))
+            self.tooltips_enabled = data.get("tooltips_enabled", True)
+            self.tooltips_checkbox.setChecked(self.tooltips_enabled)
+            self.cursor_mode = data.get("cursor_mode", 0)
+            self.choose_graph.setCurrentIndex(self.choose_graph.findData(data.get("selected_graph", "M")))
+            self.sync_x_axis_checkbox.setChecked(data.get("sync_x_axis", False))
+            self.sync_y_axis_checkbox.setChecked(data.get("sync_y_axis", False))
+            self.separate_graphs_checkbox.setChecked(data.get("separate_graphs", False))
+            self.event_graph = data.get("event_graph", "M")
+            self.event_mode.setCurrentIndex(self.event_mode.findData(data.get("event_mode", "above")))
+            self.event_threshold.setValue(data.get("event_threshold", 2.0))
+            self.event_lower.setValue(data.get("event_lower", 1.0))
+            self.event_upper.setValue(data.get("event_upper", 3.0))
+            self.impact_mode.setCurrentIndex(self.impact_mode.findData(data.get("impact_mode", "peaks")))
+            self.impact_height.setValue(data.get("impact_height", 2.0))
+            self.impact_prominence.setValue(data.get("impact_prominence", 1.0))
+            self.impact_distance.setValue(data.get("impact_distance", 0.05))
+            self.cursor_positions = data.get("cursor_positions", {name: [None, None, None, None] for name in self.graphs})
+            self.show_cursors_checkbox.setChecked(data.get("show_cursors", False))
+            self.filtered_data = data.get("filtered_data", [None, None, None])
+            self.filtered_module = data.get("filtered_module", None)
+            self.events = data.get("events", [])
+            self.impacts = data.get("impacts", [])
+            self.update_intervals_table()
+            self.update_impacts_table()
                 
             self.update_graph()
         
     def save_file(self):
-        file_path, _ = QFileDialog.getSaveFileName(self, "Save File", "saved_data.bin", "All Files (*.bin);;Text Files (*.bin)")
+        now = datetime.now()
+        file_name = f"Accelerometer_{now.strftime('%Y%m%d_%H%M%S')}"
+        file_path, _ = QFileDialog.getSaveFileName(self, "Save File", f"{file_name}.json", "All Files (*.json);;Text Files (*.json)", options=QFileDialog.Option.DontConfirmOverwrite)
+        
         if file_path:
             try:
-                with open(file_path, "wb") as file, open(self.data_file_path, "rb") as data:
-                    file.write(data.read())
-                QMessageBox.information(self, "Success", "File saved successfully!")
+                if os.path.exists(f"{file_path}"):
+                    QMessageBox.critical(self, "Warning", f"File {file_name}.json already exists. Please choose a different name or location.")
+                else:
+                    with open(f"{file_path[:-5]}.bin", "wb") as file, open(f"{self.data_file_path[:-5]}.bin", "rb") as data:
+                        file.write(data.read())
+                    with open(file_path, "w") as json_file:
+                        json.dump({
+                            "data_file": os.path.basename(file_path) + ".bin",
+                            "frequency": self.frequency,
+                            "filtered_axes": [
+                                self.filter_x.isChecked(),
+                                self.filter_y.isChecked(),
+                                self.filter_z.isChecked(),
+                                self.filter_module.isChecked()
+                            ],
+                            "filtered_data": [
+                                self.filtered_data[0].tolist() if self.filtered_data[0] is not None else None,
+                                self.filtered_data[1].tolist() if self.filtered_data[1] is not None else None,
+                                self.filtered_data[2].tolist() if self.filtered_data[2] is not None else None
+                            ],
+                            "filtered_module": self.filtered_module.tolist() if self.filtered_module is not None else None,
+                            "filter_type": self.filter_type.currentData(),
+                            "cutoff_frequency": self.cutoff_frequency.value(),
+                            "events": [
+                                {
+                                    "start_time": event["start_time"],
+                                    "end_time": event["end_time"],
+                                    "peak_time": event["peak_time"],
+                                    "peak_value": event["peak_value"],
+                                    "duration": event["duration"],
+                                }
+                                for event in self.events
+                            ],
+                            "impacts": [
+                                {
+                                    "time": impact["time"],
+                                    "peak_value": impact["peak_value"],
+                                    "peak_strength": impact["peak_strength"],
+                                    "prominence": impact["prominence"],
+                                    "index": impact["index"]
+                                }
+                                for impact in self.impacts
+                            ],
+                            "cursor_positions": self.cursor_positions,
+                            "sync_cursors": self.sync_cursors_checkbox.isChecked(),
+                            "show_filtered_data": self.show_filtered_data_checkbox.isChecked(),
+                            "show_event_detection": self.show_event_detection_checkbox.isChecked(),
+                            "tooltips_enabled": self.tooltips_enabled,
+                            "cursor_mode": self.cursor_mode,
+                            "selected_graph": self.choose_graph.currentData(),
+                            "sync_x_axis": self.sync_x_axis_checkbox.isChecked(),
+                            "sync_y_axis": self.sync_y_axis_checkbox.isChecked(),
+                            "separate_graphs": self.separate_graphs_checkbox.isChecked(),
+                            "show_cursors": self.show_cursors_checkbox.isChecked(),
+                            "event_graph": self.event_graph,
+                            "event_mode": self.event_mode.currentData(),
+                            "event_threshold": self.event_threshold.value(),
+                            "event_lower": self.event_lower.value(),
+                            "event_upper": self.event_upper.value(),
+                            "impact_mode": self.impact_mode.currentData(),
+                            "impact_height": self.impact_height.value(),
+                            "impact_prominence": self.impact_prominence.value(),
+                            "impact_distance": self.impact_distance.value()
+                        }, json_file, indent=4)
+                    QMessageBox.information(self, "Success", "File saved successfully!")
             except Exception as e:
-                QMessageBox.critical(self, "Error", f"Failed to save the file:\n{e}")    
+                QMessageBox.critical(self, "Error", f"Failed to save the file:\n{e}")
 
     def connect_port(self):
         if not self.is_recording:
@@ -626,7 +724,7 @@ class MainWindow(QMainWindow):
             self.receive_data_but.hide()
 
     def on_connected(self):        
-        self.binary_file = open(self.data_file_path, "wb")
+        self.binary_file = open(self.data_file_path[:-5] + ".bin", "wb")
 
     def on_disconnected(self):
         if hasattr(self, "binary_file"):
@@ -1226,6 +1324,8 @@ class MainWindow(QMainWindow):
         btn = self.sender()
         if btn.isChecked():
             self.event_graph = btn.text()[0]
+            self.search_events()
+            self.search_impacts()
     
     def focus_event(self, row, column):
         if row >= len(self.events):
