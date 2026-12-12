@@ -583,11 +583,6 @@ class MainWindow(QMainWindow):
                 self.acceleretion_data[1] = np.append(self.acceleretion_data[1], measurement[1])
                 self.acceleretion_data[2] = np.append(self.acceleretion_data[2], measurement[2])
             
-            if len(measurements) > 0:
-                # self.x2_limit.setText(str(len(self.acceleretion_data[0]) - 1))
-                # self.x = np.linspace(0, len(self.acceleretion_data[0]) - 1, len(self.acceleretion_data[0]))
-                self.x = (np.arange(len(self.acceleretion_data[0])) / self.frequency)
-            
             with open(file_path, "r") as json_file:
                 data = json.load(json_file)
             self.frequency = data.get("frequency", self.frequency)
@@ -625,6 +620,8 @@ class MainWindow(QMainWindow):
             self.impacts = data.get("impacts", [])
             self.update_intervals_table()
             self.update_impacts_table()
+            if len(measurements) > 0:
+                self.x = (np.arange(len(self.acceleretion_data[0])) / self.frequency)
                 
             self.update_graph()
         
@@ -642,7 +639,7 @@ class MainWindow(QMainWindow):
                         file.write(data.read())
                     with open(file_path, "w") as json_file:
                         json.dump({
-                            "data_file": os.path.basename(file_path) + ".bin",
+                            "data_file": f"{file_path[:-5]}.bin",
                             "frequency": self.frequency,
                             "filtered_axes": [
                                 self.filter_x.isChecked(),
