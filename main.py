@@ -38,6 +38,8 @@ class MainWindow(QMainWindow):
         self.filtered_module = None
         self.events = []
         self.impacts = []
+        self.tooltip_widgets = []
+        self.tooltips_enabled = True
 
         self.setWindowTitle("Data visualization system for an acceleration tracker")
         self.resize(970, 770)
@@ -410,6 +412,11 @@ class MainWindow(QMainWindow):
         self.show_event_detection_checkbox.setChecked(False)
         self.show_event_detection_checkbox.stateChanged.connect(self.show_event_detection)
         self.sync_layout2.addWidget(self.show_event_detection_checkbox)
+        
+        self.tooltips_checkbox = QCheckBox("Show tooltips")
+        self.tooltips_checkbox.setChecked(True)
+        self.tooltips_checkbox.toggled.connect(self.set_tooltips_enabled)
+        self.sync_layout2.addWidget(self.tooltips_checkbox)
 
         self.sync_layout2.addStretch()
         self.graph_container_layout.addLayout(self.sync_layout2)
@@ -547,6 +554,8 @@ class MainWindow(QMainWindow):
         self.centralWidget.setObjectName("centralWidget")
         self.centralWidget.setLayout(self.layout)
         self.setCentralWidget(self.centralWidget)
+        
+        self.setup_tooltips()
 
     def open_file(self):
         try:
@@ -1256,6 +1265,111 @@ class MainWindow(QMainWindow):
 
         graph.setXRange(left, right, padding=0)
         graph.enableAutoRange(axis=pg.ViewBox.YAxis)
+    
+    def setup_tooltips(self):
+        """Register English help text for every checkbox, radio button and input."""
+        tooltips = [
+            # Serial connection settings
+            (self.ports_list,
+             "Select the serial (COM) port connected to the acceleration tracker."),
+            (self.rate_list,
+             "Select the baud rate. It must match the baud rate configured on the tracker."),
+
+            # Filter settings
+            (self.filter_type,
+             "Select the filter type: Low-pass attenuates frequencies above the cutoff; High-pass attenuates frequencies below it."),
+            (self.cutoff_frequency,
+             "Set the filter cutoff frequency in hertz. It must be below the Nyquist frequency (half the sampling frequency)."),
+            (self.filter_x,
+             "Apply the selected filter to the X-axis acceleration data."),
+            (self.filter_y,
+             "Apply the selected filter to the Y-axis acceleration data."),
+            (self.filter_z,
+             "Apply the selected filter to the Z-axis acceleration data."),
+            (self.filter_module,
+             "Apply the selected filter to the magnitude of the acceleration vector."),
+
+            # Interval detection
+            (self.event_x,
+             "Use the X-axis acceleration signal for interval detection."),
+            (self.event_y,
+             "Use the Y-axis acceleration signal for interval detection."),
+            (self.event_z,
+             "Use the Z-axis acceleration signal for interval detection."),
+            (self.event_module,
+             "Use the acceleration-vector magnitude for interval detection."),
+            (self.event_mode,
+             "Choose how intervals are detected: values above one threshold, or values within a lower and upper boundary."),
+            (self.event_threshold,
+             "Set the threshold for the Above threshold mode. Samples at or above this value are included in an event."),
+            (self.event_lower,
+             "Set the lower boundary for the Within range mode. Samples below this value are excluded."),
+            (self.event_upper,
+             "Set the upper boundary for the Within range mode. Samples above this value are excluded."),
+
+            # Impact detection
+            (self.impact_mode,
+             "Choose what to detect: Signal peaks finds positive and negative amplitude peaks; Sharp changes finds peaks in the signal's rate of change."),
+            (self.impact_height,
+             "Set the minimum peak strength. In Signal peaks mode this is the absolute signal amplitude; in Sharp changes mode it is the rate of change."),
+            (self.impact_prominence,
+             "Set the minimum prominence of a peak. Higher values reject peaks that do not stand out sufficiently from their surroundings."),
+            (self.impact_distance,
+             "Set the minimum time between detected peaks, in seconds. Peaks closer than this distance are not both retained."),
+
+            # Graph display and synchronization
+            (self.sync_x_axis_checkbox,
+             "Synchronize the horizontal (time) range of the graphs. Zooming or panning one graph updates the others."),
+            (self.sync_y_axis_checkbox,
+             "Synchronize the vertical (acceleration) range of the graphs."),
+            (self.separate_graphs_checkbox,
+             "Show the X, Y and Z projection graphs separately instead of displaying all three projections in one graph."),
+            (self.show_cursors_checkbox,
+             "Show or hide the measurement cursors and their coordinate readouts."),
+            (self.sync_cursors_checkbox,
+             "Move cursors at the same time position across all graphs when a cursor is moved."),
+            (self.show_filtered_data_checkbox,
+             "Display the filtered signals on the graphs. Select the axes to filter in Filter settings."),
+            (self.show_event_detection_checkbox,
+             "Show or hide the interval- and impact-detection panels and their detected-event markers."),
+            (self.tooltips_checkbox,
+             "Enable or disable hover help for the application's controls."),
+
+            # Cursor selection and coordinates
+            (self.cursor_mode_none,
+             "Disable mouse-based cursor placement."),
+            (self.cursor_mode_1,
+             "Place or move the first cursor using the left mouse button."),
+            (self.cursor_mode_2,
+             "Place or move the second cursor using the left mouse button."),
+            (self.cursor_mode_lr,
+             "Use the left mouse button to place the first cursor and the right mouse button to place the second cursor."),
+            (self.choose_graph,
+             "Select the graph whose cursor coordinates and measured values are displayed below."),
+            (self.x1,
+             "Enter the time coordinate for the first cursor, in seconds. Press Enter to apply the position."),
+            (self.x2,
+             "Enter the time coordinate for the second cursor, in seconds. Press Enter to apply the position."),
+        ]
+
+        for widget, description in tooltips:
+            self.add_tooltip(widget, description)
+    
+    def add_tooltip(self, widget, text):
+        widget.setProperty("help_tooltip", text)
+        self.tooltip_widgets.append(widget)
+
+        if self.tooltips_enabled:
+            widget.setToolTip(text)
+    
+    def set_tooltips_enabled(self):
+        for widget in self.tooltip_widgets:
+            if self.tooltips_checkbox.isChecked():
+                widget.setToolTip(
+                    widget.property("help_tooltip")
+                )
+            else:
+                widget.setToolTip("")
     
 class SerialReader(QThread):
     data_received = Signal(bytes)
